@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>想法打磨台 · Refiner</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="spark" viewBox="0 0 24 24"><path d="M10 3Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 3Z"/><path d="M19 1v6m-3-3h6"/></symbol>
+  <symbol id="sheet" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h6"/></symbol>
+  <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="14" rx="3"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></symbol>
+  <symbol id="historyIcon" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M2 7h4m6 0h10M2 17h10m6 0h4"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+  <symbol id="thread" viewBox="0 0 24 24"><path d="M8 17H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-5l-6 5zM7 8h10M7 12h6"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="m4 15-1 6 6-1L21 8a2 2 0 0 0 0-3l-2-2a2 2 0 0 0-3 0zM13 6l5 5"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 9 4v6c0 5-5 8-9 10-4-2-9-5-9-10V6zM12 8v5m0 3h.01"/></symbol>
+  <symbol id="fork" viewBox="0 0 24 24"><path d="M12 21v-6Q12 10 4 4m0 6V4h6m2 11q0-5 8-11m-6 0h6v6"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+</svg>
+<header class="mast"><div class="frame">
+  <div class="brand"><span class="logo"><svg><use href="#layers"/></svg></span>Refiner</div>
+  <h1>想法打磨台</h1><span id="connection" class="dot green" role="status">正在连接</span>
+</div></header>
+<div class="frame layout">
+  <aside>
+    <form class="card" id="create">
+      <h2><svg><use href="#pen"/></svg>新建打磨</h2>
+      <label for="idea">你的想法</label>
+      <textarea id="idea" required rows="5" placeholder="描述一个想法、需要解决的问题，或一个初步方案…"></textarea>
+      <label for="constraints">硬约束 <small>选填</small></label>
+      <textarea id="constraints" rows="3" placeholder="每行一条，例如：&#10;两周内上线&#10;预算不超过 5,000 元"></textarea>
+      <details><summary><svg><use href="#tune"/></svg>高级参数</summary>
+        <div class="parameters"><label>最大轮次<input id="rounds" type="number" value="3" min="1" max="3" required></label>
+        <label>Token 上限<input id="budget" type="number" value="40000" min="1" max="9007199254740991" required></label></div>
+      </details>
+      <button class="primary" id="start"><svg><use href="#spark"/></svg>开始打磨<kbd id="shortcut">⌘ ↵</kbd></button>
+    </form>
+    <nav class="card" aria-label="历史会话"><h2><svg><use href="#historyIcon"/></svg>历史会话<span id="count">0</span></h2><div id="history"></div></nav>
+  </aside>
+  <main>
+    <section class="card strip" aria-label="会话状态" aria-live="polite">
+      <strong id="stage" class="dot">等待开始</strong>
+      <div>轮次 <b id="round">0 / 3</b></div><div>Token <b id="tokens">0</b></div>
+      <span id="reason"></span>
+    </section>
+    <p role="alert" id="error" hidden></p>
+    <form class="card" id="decision" hidden>
+      <h2>需要人工拍板</h2><div id="pending"></div>
+      <label for="extra">新增约束或决策</label><textarea id="extra" rows="2" placeholder="每行一条，说明你的取舍"></textarea>
+      <div class="actions"><button class="primary" value="continue">提交决策并继续下一轮</button><button value="finish">采纳当前版本直接定稿</button></div>
+    </form>
+    <div class="columns">
+      <section class="card proposal">
+        <div class="bar"><h2><svg><use href="#sheet"/></svg>方案文档</h2><select id="version" aria-label="提案版本" hidden></select>
+        <button id="copy" disabled><svg><use href="#copyIcon"/></svg>复制为 Markdown</button></div>
+        <div id="blank">
+          <svg class="art" viewBox="0 0 250 174" aria-hidden="true">
+            <defs>
+              <linearGradient id="a" x2=".8" y2="1"><stop stop-color="#f3f9ff"/><stop offset="1" stop-color="#a0c5ff"/></linearGradient>
+              <linearGradient id="b" x2="1" y2=".4"><stop stop-color="#75b1ff"/><stop offset="1" stop-color="#295bfa"/></linearGradient>
+              <path id="tile" d="M59 78Q51 74 59 69L116 39Q125 34 134 39L191 69Q199 74 191 78L134 109Q125 114 116 109Z"/>
+            </defs>
+            <g fill="none" stroke="#c6daff" stroke-dasharray="3 5"><ellipse cx="125" cy="93" rx="113" ry="42" transform="rotate(-16 125 93)"/></g>
+            <use href="#tile" y="47" fill="#e7efff"/><use href="#tile" y="39" fill="url(#b)"/>
+            <use href="#tile" y="34" fill="url(#a)" stroke="#75a5ff"/>
+            <use href="#tile" y="18" fill="url(#b)"/><use href="#tile" y="13" fill="#d6ebff" stroke="#78a6ff"/>
+            <use href="#tile" y="-3" fill="#5491fe"/><use href="#tile" y="-8" fill="url(#a)" stroke="#84b3ff"/>
+            <path fill="url(#b)" stroke="white" stroke-width="2" d="M124 16Q128 54 159 60Q128 65 124 92Q120 65 89 60Q120 54 124 16Z"/>
+            <path fill="#6498ff" d="M166 12q1 13 13 14-12 1-13 14-1-13-13-14 12-1 13-14M45 44q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9"/>
+            <circle cx="216" cy="102" r="4" fill="#8ab6ff"/><circle cx="35" cy="134" r="3" fill="#6d9fff"/>
+          </svg>
+          <h3 id="blankTitle">从一个想法开始</h3><p id="blankText">在左侧写下你的想法，四位 AI 助手将协作打磨，<br>在 1–3 轮内形成结构化方案。</p>
+        </div>
+        <article id="document" hidden></article>
+      </section>
+      <section class="card timeline">
+        <div class="bar"><h2><svg><use href="#thread"/></svg>评审时间线</h2></div>
+        <div id="flow">
+          <div class="step"><svg><use href="#pen"/></svg><div><strong>起草方案</strong><p>提案者梳理想法和约束，生成初稿。</p></div></div>
+          <div class="step"><svg><use href="#shield"/></svg><div><strong>风险评审</strong><p>批评者寻找漏洞，检验关键假设。</p></div></div>
+          <div class="step"><svg><use href="#fork"/></svg><div><strong>探索替代</strong><p>拓展者提出其他可行路径。</p></div></div>
+          <div class="step"><svg><use href="#layers"/></svg><div><strong>仲裁合成</strong><p>仲裁者逐条裁决，更新方案。</p></div></div>
+        </div>
+        <div id="reviews"></div>
+        <details id="ledger"><summary>驳回记录 <span id="rejectCount">0</span></summary><div id="rejected"><p>暂无驳回记录</p></div></details>
+      </section>
+    </div>
+  </main>
+</div>
+<div id="notice" role="status" hidden></div>
+</body></html>
