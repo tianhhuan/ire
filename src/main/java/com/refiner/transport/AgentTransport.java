@@ -27,4 +27,12 @@ public interface AgentTransport {
     }
 
     Future<Reply> send(AgentRole role, Request input, String correction);
+
+    /**
+     * Sends a request tagged with a stable conversation session ID.
+     * Transports that do not need a session identifier can ignore it.
+     */
+    default Future<Reply> send(AgentRole role, Request input, String correction, String sessionId) {
+        return send(role, input, correction);
+    }
 }

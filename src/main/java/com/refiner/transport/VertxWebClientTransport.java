@@ -31,7 +31,13 @@ public final class VertxWebClientTransport implements AgentTransport, AutoClosea
                 new PoolOptions().setHttp1MaxSize(16).setMaxWaitQueueSize(128));
     }
 
+    @Override
     public Future<Reply> send(AgentRole role, Request input, String correction) {
+        return send(role, input, correction, null);
+    }
+
+    @Override
+    public Future<Reply> send(AgentRole role, Request input, String correction, String sessionId) {
         var profile = profiles.get(role);
         var messages = new JsonArray()
                 .add(new JsonObject().put("role", "system").put("content", prompts.get(role)))
@@ -40,16 +46,17 @@ public final class VertxWebClientTransport implements AgentTransport, AutoClosea
                 .put("content", "上次响应校验失败，请重新生成完整 JSON：" + correction));
         var payload = new JsonObject().put("model", profile.model()).put("messages", messages);
         if (profile.stream()) payload.put("stream", true).put("stream_options", new JsonObject().put("include_usage", true));
-        return post(profile, payload, 0);
+        return post(profile, payload, sessionId, 0);
     }
 
-    private Future<Reply> post(ModelProfile profile, JsonObject payload, int retries) {
+    private Future<Reply> post(ModelProfile profile, JsonObject payload, String sessionId, int retries) {
         var request = client.postAbs(profile.endpoint()).timeout(profile.timeoutMs());
         if (!profile.apiKey().isBlank()) request.bearerTokenAuthentication(profile.apiKey());
+        if (sessionId != null && !sessionId.isBlank()) request.putHeader("CommandCode-Session-Id", sessionId);
         return request.sendJsonObject(payload).compose(response -> {
             int status = response.statusCode();
             if (retries < 2 && (status == 502 || status == 503 || status == 504)) {
-                return vertx.timer(1000L << retries).compose(v -> post(profile, payload, retries + 1));
+                return vertx.timer(1000L << retries).compose(v -> post(profile, payload, sessionId, retries + 1));
             }
             if (status != 200) return Future.failedFuture(new GatewayFailure(status));
             String content = response.bodyAsString();

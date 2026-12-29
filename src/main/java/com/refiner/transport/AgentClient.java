@@ -17,12 +17,17 @@ public final class AgentClient {
     public AgentClient(AgentTransport transport) { this.transport = transport; }
 
     public Future<Result> call(AgentRole role, Request request) {
-        return attempt(role, request, new TokenUsage(0, 0), 0, null);
+        return call(role, request, null);
     }
 
-    private Future<Result> attempt(AgentRole role, Request request, TokenUsage usage, int retries, String hint) {
+    public Future<Result> call(AgentRole role, Request request, String sessionId) {
+        return attempt(role, request, sessionId, new TokenUsage(0, 0), 0, null);
+    }
+
+    private Future<Result> attempt(AgentRole role, Request request, String sessionId,
+                                   TokenUsage usage, int retries, String hint) {
         Future<AgentTransport.Reply> response;
-        try { response = transport.send(role, request, hint); }
+        try { response = transport.send(role, request, hint, sessionId); }
         catch (RuntimeException e) { return failed(role, usage, "request setup failed"); }
         return response.compose(reply -> {
             var total = usage.plus(reply.usage());
@@ -31,7 +36,7 @@ public final class AgentClient {
             } catch (Exception e) {
                 String message = String.valueOf(e.getMessage());
                 String detail = message.substring(0, Math.min(400, message.length()));
-                if (retries < 2) return attempt(role, request, total, retries + 1, detail);
+                if (retries < 2) return attempt(role, request, sessionId, total, retries + 1, detail);
                 return failed(role, total, "invalid response: " + detail);
             }
         }, e -> failed(role, usage, e instanceof AgentTransport.GatewayFailure ? e.getMessage()

@@ -130,6 +130,7 @@ data: {"type":"STAGE_CHANGED","sessionId":"...","status":"DRAFTING","round":0,"p
 
 - `Main` 依次部署虚拟线程 `RefinementVerticle` 和事件循环 `HttpApiVerticle`。前者处理 EventBus 命令，后者异步处理 REST/SSE。`FileSessionStore` 用 Vert.x FileSystem 写临时文件并原子替换 `<id>.json`。
 - `RefinementEngine` 驱动 `INIT → DRAFTING → CRITIQUING → SYNTHESIZING → GATE_CHECK`。每轮 `Future.all` 并发评审，两方只读取当前提案、约束和拒绝账本。合成仅接收当前提案、约束和本轮评审。`history` 留在本地。轮次归档的 `proposalSnapshot` 是该轮输入 vN，最新输出 v(N+1) 在 `currentProposal`。拒绝账本追加，`deferredItems` 保留当前待决项；旧裁决可从归档查询。
+- 请求会携带 `CommandCode-Session-Id` 头（值为当前会话 id），以兼容要求稳定会话标识的模型服务商；同一会话的起草、评审、合成与重试复用同一值，不同会话互不混用。
 - `AgentClient` 对内容解析或业务校验失败附带错误重试至多两次，累计各次已报告用量。HTTP 502、503、504 分别在 1 秒、2 秒后最多重试两次；其他 HTTP 错误保留状态码并直接走失败处理。评审角色失败降级为空数组，提案或合成失败落盘为 `ABORTED`。四份角色指令位于 `src/main/resources/prompts/`。
 - `StructuralDiffCalculator` 忽略版本号。英文按小写单词、连续汉字按相邻二元组（单字保留）切分，各字段取集合 Jaccard 距离。标题、一句话、目标场景、假设、设计、边界、风险的权重分别为 5%、10%、15%、15%、30%、10%、15%。
 

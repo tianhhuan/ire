@@ -39,15 +39,15 @@ public final class RefinementEngine {
                 switch (s.status()) {
                     case INIT -> s = s.stage(DRAFTING, null);
                     case DRAFTING -> {
-                        var result = agents.call(PROPOSER, new Draft(s.rawIdea(), s.humanConstraints())).await();
+                        var result = agents.call(PROPOSER, new Draft(s.rawIdea(), s.humanConstraints()), s.id()).await();
                         s = result.error() == null
                                 ? s.account(result.usage(), ((Proposal) result.output()).doc()).stage(CRITIQUING, null)
                                 : s.account(result.usage(), null).stage(ABORTED, result.error());
                     }
                     case CRITIQUING -> {
                         var input = new Review(s.currentProposal(), s.humanConstraints(), s.rejectedLedger());
-                        var critic = agents.call(CRITIC, input);
-                        var expander = agents.call(EXPANDER, input);
+                        var critic = agents.call(CRITIC, input, s.id());
+                        var expander = agents.call(EXPANDER, input, s.id());
                         Future.all(critic, expander).await();
                         var items = new ArrayList<>(((Reviews) critic.result().output()).items());
                         items.addAll(((Reviews) expander.result().output()).items());
@@ -58,7 +58,7 @@ public final class RefinementEngine {
                     }
                     case SYNTHESIZING -> {
                         var input = new Synthesize(s.currentProposal(), s.humanConstraints(), reviews);
-                        var result = agents.call(SYNTHESIZER, input).await();
+                        var result = agents.call(SYNTHESIZER, input, s.id()).await();
                         s = s.account(result.usage(), s.currentProposal());
                         if (result.error() != null) s = s.stage(ABORTED, result.error());
                         else s = archive(s, reviews, (Synthesis) result.output());

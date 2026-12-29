@@ -66,6 +66,30 @@ class TransportTest {
                 }).onFailure(tc::failNow);
     }
 
+    @Test void forwardsConversationSessionHeader(Vertx vertx, VertxTestContext tc) {
+        var sessionHeaders = new CopyOnWriteArrayList<String>();
+        vertx.createHttpServer().requestHandler(req -> {
+            sessionHeaders.add(req.getHeader("CommandCode-Session-Id"));
+            req.response().putHeader("Content-Type", "application/json").end(new JsonObject()
+                    .put("choices", new JsonArray().add(new JsonObject().put("message",
+                            new JsonObject().put("content", "ok"))))
+                    .encode());
+        }).listen(0, "127.0.0.1").onSuccess(server -> {
+            var profile = new ModelProfile("http://127.0.0.1:" + server.actualPort() + "/v1/chat/completions",
+                    "local", "draft-model", 3000);
+            try {
+                var transport = new VertxWebClientTransport(vertx, Map.of(AgentRole.PROPOSER, profile));
+                transport.send(AgentRole.PROPOSER, new AgentTransport.Draft("idea", List.of()), null, "session-123")
+                        .onFailure(tc::failNow).onSuccess(reply -> tc.verify(() -> {
+                            transport.close();
+                            assertEquals("ok", reply.content());
+                            assertEquals(List.of("session-123"), sessionHeaders);
+                            tc.completeNow();
+                        }));
+            } catch (Exception e) { tc.failNow(e); }
+        }).onFailure(tc::failNow);
+    }
+
     @Test void openAiChatCompletions(Vertx vertx, VertxTestContext tc) {
         var requests = new CopyOnWriteArrayList<JsonObject>();
         var doc = new ProposalDoc(1, "标题", "要点", "用户", List.of("甲", "乙", "丙"), List.of("设计"),
