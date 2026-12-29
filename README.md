@@ -35,6 +35,8 @@ java -cp "target/classes:$(cat target/cp.txt)" com.refiner.Main
 | `LLM_MODEL` | `gpt-4o-mini` | 模型名 |
 | `LLM_STREAM` | `false` | 设为 `true` 请求 OpenAI 流式响应及用量统计，适用于长响应易触发网关超时的服务 |
 | `LLM_TIMEOUT_MS` | `60000` | 单次请求超时（毫秒） |
+| `REFINER_AUTH_TOKEN` | 空 | 访问口令；非空时开启单口令鉴权，留空则鉴权关闭并在启动时打印 WARN |
+| `REFINER_AUTH_COOKIE_TTL_SECONDS` | `604800` | 登录 Cookie 有效期（秒），默认 7 天 |
 
 可将 `LLM_` 替换为 `PROPOSER_`、`CRITIC_`、`EXPANDER_`、`SYNTHESIZER_`，例如 `CRITIC_MODEL` 和 `SYNTHESIZER_TIMEOUT_MS`。若为角色指定独立 `BASE_URL`，请同时设置该角色的 `API_KEY`；不会向新地址转发全局密钥。服务应返回 `choices[0].message.content` 字符串，以及 `usage.prompt_tokens` 和 `usage.completion_tokens`。未报告用量按 0 计，会影响预算判断。
 
@@ -48,9 +50,44 @@ java -cp "target/classes:$(cat target/cp.txt)" com.refiner.Main
 
 `GET /api/v1/sessions` 返回摘要数组，按快照文件修改时间  `updatedAt`（Unix 毫秒）倒序排列。每项含 id、title（未生成提案时取想法前 40 个字符）、status、round、totalTokens 和 terminationReason。列表按需读取本地快照，损坏文件将记录警告并跳过。
 
+## 单口令鉴权
+
+设置非空 `REFINER_AUTH_TOKEN` 即自动开启保护。API、SSE 与 Web 控制台共用同一个口令，无须额外依赖或签名服务：
+
+- 公开访问：首页与静态资源、`GET /api/v1/auth/status`、`POST /api/v1/auth/login`、`POST /api/v1/auth/logout`。
+- 受保护访问：`/api/v1/sessions` 及其全部子路径（包括快照、`/resume` 与 SSE `/events`）。
+- API 可发送 `Authorization: Bearer <token>`；Web 控制台在登录后使用 `HttpOnly` 的无状态 HMAC Cookie `refiner_auth`。
+- 未携带或携带无效凭据返回 `401`，响应体为 `{"error":"UNAUTHORIZED","message":"Authentication required"}`。
+- 未设置或留空 `REFINER_AUTH_TOKEN` 时鉴权关闭，所有请求自动放行。
+
+```sh
+export REFINER_AUTH_TOKEN='请替换为强口令'
+# 可选：Cookie 有效期，默认 604800 秒
+export REFINER_AUTH_COOKIE_TTL_SECONDS=604800
+```
+
+带鉴权的 API 与 SSE 示例：
+
+```sh
+base=http://127.0.0.1:8080/api/v1/sessions
+# 方式一：直接携带 Bearer 口令
+curl -fsS "$base" -H "Authorization: Bearer $REFINER_AUTH_TOKEN"
+curl -N "$base/$id/events" -H "Authorization: Bearer $REFINER_AUTH_TOKEN"
+
+# 方式二：登录获取 Cookie（保存到 cookie.jar）后访问
+curl -fsS -c cookie.jar http://127.0.0.1:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' -d "{\"token\":\"$REFINER_AUTH_TOKEN\"}"
+curl -fsS -b cookie.jar "$base"
+curl -N -b cookie.jar "$base/$id/events"
+
+# 查看鉴权状态与退出
+curl -fsS http://127.0.0.1:8080/api/v1/auth/status
+curl -fsS -b cookie.jar -X POST http://127.0.0.1:8080/api/v1/auth/logout -o /dev/null -w '%{http_code}\n'
+```
+
 ## curl 操作
 
-在另一终端执行。示例用 `jq` 提取会话 ID，也可手动复制响应中的 `sessionId`。
+在另一终端执行。示例用 `jq` 提取会话 ID，也可手动复制响应中的 `sessionId`。若已设置 `REFINER_AUTH_TOKEN`，请为以下请求增加 `-H "Authorization: Bearer $REFINER_AUTH_TOKEN"` 或登录后附带 Cookie。
 
 ```sh
 base=http://127.0.0.1:8080/api/v1/sessions
@@ -108,4 +145,4 @@ data: {"type":"STAGE_CHANGED","sessionId":"...","status":"DRAFTING","round":0,"p
 
 `EngineTest` 使用 VertxExtension、MockAgentTransport、临时文件、随机端口及真实 HTTP/SSE，覆盖多轮收敛、墓碑、低改动、震荡、预算、人工恢复与并发冲突、纠错降级、接口、直接定稿和关键角色失败。`TransportTest` 用本地 HTTP 服务验证实际 WebClient 请求和纠错过程。
 
-适用于单实例。重启后可读取快照并恢复待人工会话；没有启动时自动重跑中断轮次的机制。快照含原始想法及评审明文，请限制数据目录权限。HTTP 未内置鉴权或 TLS，请仅在受信环境使用，对外部署需通过网关控制访问。
+适用于单实例。重启后可读取快照并恢复待人工会话；没有启动时自动重跑中断轮次的机制。快照含原始想法及评审明文，请限制数据目录权限。HTTP 已内置单口令鉴权，但未内置 TLS；对公网部署请在前置代理上启用 HTTPS，并设置非空 `REFINER_AUTH_TOKEN`（HTTPS 请求下登录 Cookie 会自动附加 `Secure`）。

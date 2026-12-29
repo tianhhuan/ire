@@ -2,6 +2,8 @@ package com.refiner.verticle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.refiner.Json;
+import com.refiner.auth.AuthMiddleware;
+import com.refiner.auth.AuthService;
 import com.refiner.model.*;
 import com.refiner.store.SessionStore;
 import io.vertx.core.*;
@@ -16,16 +18,39 @@ import static com.refiner.verticle.RefinementVerticle.*;
 
 public final class HttpApiVerticle extends VerticleBase {
     private static final String ROOT = "/api/v1/sessions";
+    private static final String AUTH_ROOT = "/api/v1/auth";
     private final SessionStore store;
     private final int port;
+    private final AuthService auth;
     private HttpServer server;
 
-    public HttpApiVerticle(SessionStore store, int port) { this.store = store; this.port = port; }
+    public HttpApiVerticle(SessionStore store, int port) {
+        this(store, port, AuthService.disabled());
+    }
+
+    public HttpApiVerticle(SessionStore store, int port, String authToken, long authCookieTtlSeconds) {
+        this(store, port, new AuthService(authToken, authCookieTtlSeconds));
+    }
+
+    public HttpApiVerticle(SessionStore store, int port, AuthService auth) {
+        this.store = store;
+        this.port = port;
+        this.auth = auth;
+    }
+
     public int actualPort() { return server.actualPort(); }
 
     @Override public Future<?> start() {
         Router router = Router.router(vertx);
         router.post().handler(BodyHandler.create().setHandleFileUploads(false).setBodyLimit(65536));
+        var authHandler = new AuthMiddleware(auth);
+        // Public authentication endpoints must be registered before the protected business routes.
+        router.get(AUTH_ROOT + "/status").handler(authHandler::status);
+        router.post(AUTH_ROOT + "/login").handler(authHandler::login);
+        router.post(AUTH_ROOT + "/logout").handler(authHandler::logout);
+        // Protect every session business route, including nested /events and /resume paths.
+        router.route(ROOT).handler(authHandler);
+        router.route(ROOT + "/*").handler(authHandler);
         router.get(ROOT).handler(ctx -> store.list().onSuccess(items -> reply(ctx, 200, items))
                 .onFailure(e -> error(ctx, 500)));
         router.post(ROOT).handler(ctx -> submit(ctx, false));

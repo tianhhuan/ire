@@ -24,6 +24,7 @@
 <header class="mast"><div class="frame">
   <div class="brand"><span class="logo"><svg><use href="#layers"/></svg></span>Refiner</div>
   <h1>想法打磨台</h1><span id="connection" class="dot green" role="status">正在连接</span>
+  <button id="logout" class="logout" type="button" hidden>退出</button>
 </div></header>
 <div class="frame layout">
   <aside>
@@ -90,6 +91,16 @@
       </section>
     </div>
   </main>
+</div>
+<div id="auth" class="auth-overlay" hidden>
+  <form id="loginForm" class="card auth-card">
+    <h2>需要访问口令</h2>
+    <p>请输入访问口令以打开控制台。</p>
+    <label for="token">访问口令</label>
+    <input id="token" type="password" autocomplete="current-password" required>
+    <p id="loginError" role="alert" hidden></p>
+    <button class="primary" id="loginSubmit" type="submit">进入</button>
+  </form>
 </div>
 <div id="notice" role="status" hidden></div>
 </body></html>

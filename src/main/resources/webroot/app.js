@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const api = '/api/v1/sessions';
+const authApi = '/api/v1/auth';
 const stages = { INIT:'初始化', DRAFTING:'起草中', CRITIQUING:'评审中', SYNTHESIZING:'合成中',
   GATE_CHECK:'收敛检查', AWAITING_HUMAN:'等待拍板', FINALIZED:'已定稿', ABORTED:'运行失败' };
 const reasons = { MAX_ROUNDS:'达到轮次上限', TOKEN_LIMIT:'达到 Token 上限', REPEATED_DEFER:'同一字段连续两轮待决',
@@ -12,7 +13,7 @@ const parts = { targetUserAndScenario:'目标用户与场景', coreAssumptions:'
 const lines = id => $(id).value.split('\n').map(line => line.trim()).filter(Boolean);
 const done = status => status === 'FINALIZED' || status === 'ABORTED';
 const tokens = s => s.usage.promptTokens + s.usage.completionTokens;
-let current, summaries = [], listRequest = 0, noticeTimer;
+let current, summaries = [], listRequest = 0, noticeTimer, authEnabled = false, authenticated = true, loginRequired = false;
 
 // Model and user strings always go through textContent, including ledger entries.
 function node(tag, text, className) {
@@ -36,12 +37,51 @@ function notify(text) {
   noticeTimer = setTimeout(() => $('notice').hidden = true, 2400);
 }
 async function request(url, data) {
+  if (loginRequired) { showLogin(); throw new Error('请先输入访问口令'); }
   const response = await fetch(url, data ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)} : {cache:'no-store'});
+  if (response.status === 401) { showLogin(); throw new Error('需要访问口令'); }
   if (!response.ok) {
     const errors = {400:'请检查想法和高级参数',404:'会话不存在',409:'会话状态已改变，请确认最新状态',413:'输入超过 64 KiB'};
     throw new Error(errors[response.status] || `服务请求失败 (${response.status})`);
   }
   return response.json();
+}
+function updateLogout() {
+  $('logout').hidden = !(authEnabled && authenticated);
+}
+function showLogin() {
+  if (!authEnabled) return;
+  loginRequired = true;
+  authenticated = false;
+  updateLogout();
+  current?.source?.close();
+  if (current) current.source = undefined;
+  $('loginError').hidden = true;
+  $('auth').hidden = false;
+  $('token').focus();
+}
+function hideLogin() {
+  loginRequired = false;
+  $('auth').hidden = true;
+}
+async function checkAuthStatus() {
+  const response = await fetch(authApi + '/status',{cache:'no-store'});
+  if (!response.ok) throw new Error(`鉴权状态检查失败 (${response.status})`);
+  return response.json();
+}
+async function initAuth() {
+  try {
+    const state = await checkAuthStatus();
+    authEnabled = state.authEnabled === true;
+    authenticated = !authEnabled || state.authenticated === true;
+  } catch {
+    authEnabled = false;
+    authenticated = true;
+  }
+  updateLogout();
+  if (authEnabled && !authenticated) { showLogin(); return; }
+  hideLogin();
+  loadHistory();
 }
 function drawHistory() {
   $('count').textContent = summaries.length;
@@ -205,7 +245,18 @@ async function refresh(view) {
 function subscribe(view) {
   const source = view.source = new EventSource(view.url + '/events');
   source.onopen = () => { if (current === view) connection('实时连接'); };
-  source.onerror = () => { if (current === view) connection('重新连接中','DEFER'); };
+  source.onerror = () => {
+    if (current !== view) return;
+    if (!authEnabled) { connection('重新连接中','DEFER'); return; }
+    source.close();
+    if (view.source === source) view.source = undefined;
+    checkAuthStatus().then(state => {
+      if (current !== view) return;
+      if (state.authEnabled && !state.authenticated) { showLogin(); return; }
+      connection('重新连接中','DEFER');
+      setTimeout(() => { if (current === view && !view.source) subscribe(view); }, 1500);
+    }).catch(() => { if (current === view) connection('重新连接中','DEFER'); });
+  };
   for (const type of ['STAGE_CHANGED','REVIEWS_READY','ROUND_SYNTHESIZED','HUMAN_INPUT_REQUIRED','SESSION_FINALIZED','SESSION_FAILED']) {
     source.addEventListener(type,event => {
       if (current !== view) return;
@@ -271,4 +322,41 @@ $('decision').onsubmit = async event => {
 };
 window.addEventListener('pagehide', () => current?.source?.close());
 window.addEventListener('pageshow', event => { if (event.persisted && current) selectSession(current.id); });
-loadHistory();
+$('loginForm').onsubmit = async event => {
+  event.preventDefault();
+  if ($('loginSubmit').disabled) return;
+  const token = $('token').value;
+  if (!token) { $('token').focus(); return; }
+  $('loginSubmit').disabled = true;
+  $('loginError').hidden = true;
+  try {
+    const response = await fetch(authApi + '/login',{method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token})});
+    if (!response.ok) {
+      $('loginError').textContent = response.status === 401 ? '口令不正确' : `登录失败 (${response.status})`;
+      $('loginError').hidden = false;
+      $('token').select();
+      return;
+    }
+    authenticated = true;
+    $('token').value = '';
+    hideLogin();
+    updateLogout();
+    if (current) selectSession(current.id);
+    loadHistory();
+  } catch {
+    $('loginError').textContent = '无法连接服务';
+    $('loginError').hidden = false;
+  } finally { $('loginSubmit').disabled = false; }
+};
+$('logout').onclick = async () => {
+  try { await fetch(authApi + '/logout',{method:'POST'}); } catch {}
+  current?.source?.close();
+  current = undefined;
+  summaries = [];
+  drawHistory();
+  authenticated = false;
+  connection('需要访问口令','DEFER');
+  report();
+  showLogin();
+};
+initAuth();
